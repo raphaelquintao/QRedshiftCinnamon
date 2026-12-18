@@ -227,16 +227,52 @@ var QWaylandGamma = class QWaylandGamma {
     );
   }
 
+  // Soft lift: guarantees readability at the slider minimum without
+  // flattening the 10-25% range into a plateau.
+  //   x = peak/65535 (0..1)
+  //   y = x                          for x >= _PEAK_KNEE
+  //   y = _PEAK_FLOOR + (x/_PEAK_KNEE)*(_PEAK_KNEE-_PEAK_FLOOR)  below it
+  // _PEAK_FLOOR = 3072/65535 (~4.7%) guarantees text is never effectively black;
+  // _PEAK_KNEE = 16384/65535 (25%) is where the lift fades out.
+  _PEAK_FLOOR = 3072;
+  _PEAK_KNEE = 16384;
+
   _buildRamps(rampSize, temp, bright, gamma) {
     let rgb = kelvinToRgb(temp);
-    let b = Math.max(0.01, Math.min(1.0, bright));
-    let g = Math.max(0.1, Math.min(5.0, gamma));
+    let b = Math.max(0.1, Math.min(1.0, bright));
+    let g = Math.max(0.5, Math.min(5.0, gamma));
     let invGamma = 1.0 / g;
     let applyPow = Math.abs(g - 1.0) > 1e-4;
 
     let red = new Array(rampSize);
     let green = new Array(rampSize);
     let blue = new Array(rampSize);
+
+    let peak = 0;
+    for (let i = 0; i < rampSize; i++) {
+      let v = i / (rampSize - 1);
+      let tr = v * rgb.r * b;
+      let tg = v * rgb.g * b;
+      let tb = v * rgb.b * b;
+      if (applyPow) {
+        tr = Math.pow(tr, invGamma);
+        tg = Math.pow(tg, invGamma);
+        tb = Math.pow(tb, invGamma);
+      }
+      peak = Math.max(peak, tr, tg, tb);
+    }
+
+    // Soft lift (see _PEAK_FLOOR/_PEAK_KNEE): scale ramps towards a
+    // minimum peak while keeping the low-end ordering intact; above
+    // the knee the ramp is untouched. Rescaling preserves the
+    // temp/gamma color balance.
+    let scale = 1.0;
+    let floorF = this._PEAK_FLOOR / 65535;
+    let kneeF = this._PEAK_KNEE / 65535;
+    if (peak > 0 && peak < kneeF) {
+      let target = floorF + (peak / kneeF) * (kneeF - floorF);
+      scale = target / peak;
+    }
 
     for (let i = 0; i < rampSize; i++) {
       let v = i / (rampSize - 1);
@@ -248,9 +284,9 @@ var QWaylandGamma = class QWaylandGamma {
         tg = Math.pow(tg, invGamma);
         tb = Math.pow(tb, invGamma);
       }
-      red[i]   = Math.max(0, Math.min(65535, Math.round(tr * 65535)));
-      green[i] = Math.max(0, Math.min(65535, Math.round(tg * 65535)));
-      blue[i]  = Math.max(0, Math.min(65535, Math.round(tb * 65535)));
+      red[i]   = Math.max(0, Math.min(65535, Math.round(tr * scale * 65535)));
+      green[i] = Math.max(0, Math.min(65535, Math.round(tg * scale * 65535)));
+      blue[i]  = Math.max(0, Math.min(65535, Math.round(tb * scale * 65535)));
     }
     return [red, green, blue];
   }
