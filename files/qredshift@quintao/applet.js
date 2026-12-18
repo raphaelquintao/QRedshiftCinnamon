@@ -36,6 +36,8 @@ const QGui = require('./lib/QGui.js');
 /** @type QSunCalc */
 const QSunCalc = require('./lib/QSunCalc.js');
 
+const QWaylandGammaMod = require('./lib/QWaylandGamma.js');
+
 const qLOG = QUtils.qLOG;
 const lerp = QUtils.lerp;
 
@@ -68,6 +70,9 @@ class QRedshift extends Applet.TextIconApplet {
   /** @type QGui.QPopupHeader | null */
   menu_wayland_info = null;
 
+  wayland_supported = false;
+  wayland_gamma = null;
+
   /** @type QGui.QPopupLocation */
   menu_location = null;
 
@@ -91,7 +96,7 @@ class QRedshift extends Applet.TextIconApplet {
   }
 
   set current_brightness(value) {
-    this._current_brightness = parseInt(value);
+    this._current_brightness = Math.round(parseFloat(value) * 10) / 10;
   }
 
   /** @type number */
@@ -183,6 +188,7 @@ class QRedshift extends Applet.TextIconApplet {
     };
 
     this.wayland = QUtils.is_wayland();
+    this.init_wayland_backend();
     this.arch = QUtils.architeture();
 
 
@@ -651,15 +657,26 @@ class QRedshift extends Applet.TextIconApplet {
 
   check_conflicts() {
     if (this.wayland && !this.menu_wayland_info) {
-      this.set_applet_label(_("Not supported on wayland!"));
-      this.menu_wayland_info = new QPopupHeader({
-        reactive:  true,
-        label:     "Wayland",
-        sub_label: _("Not supported on wayland!"),
-        iconName:  "dialog-error", //dialog-warning-symbolic
-        iconSize:  18,
-        tooltip:   _("Automatically disabled under Wayland due to cinnamon compositor not yet support gamma ramps change.")
-      });
+      if (this.wayland_supported) {
+        this.menu_wayland_info = new QPopupHeader({
+          reactive:  false,
+          label:     "Wayland",
+          sub_label: _("Muffin DisplayConfig"),
+          iconName:  "dialog-information",
+          iconSize:  18,
+          tooltip:   _("Using Cinnamon Muffin DisplayConfig gamma ramps (temp, brightness and gamma).")
+        });
+      } else {
+        this.set_applet_label(_("Not supported on wayland!"));
+        this.menu_wayland_info = new QPopupHeader({
+          reactive:  true,
+          label:     "Wayland",
+          sub_label: _("Not supported on wayland!"),
+          iconName:  "dialog-error", //dialog-warning-symbolic
+          iconSize:  18,
+          tooltip:   _("Automatically disabled under Wayland due to cinnamon compositor not yet support gamma ramps change.")
+        });
+      }
       this.menu_info_section.addMenuItem(this.menu_wayland_info, 4);
     }
 
@@ -1055,7 +1072,7 @@ class QRedshift extends Applet.TextIconApplet {
 
   on_applet_added_to_panel() {
     qLOG('QRedshift', 'ADDED TO PANEL');
-    if (this.wayland)
+    if (this.wayland && !this.wayland_supported)
       this.opt.enabled = false;
     else if (this.opt.enableAtStartup === true) {
       this.opt.enabled = true;
@@ -1086,6 +1103,7 @@ class QRedshift extends Applet.TextIconApplet {
     this.settings.finalize();
 
     this.command_restore();
+    if (this.wayland_gamma) this.wayland_gamma.destroy();
   }
 
   main_loop() {
@@ -1095,7 +1113,7 @@ class QRedshift extends Applet.TextIconApplet {
 
     this.update();
 
-    if (this.wayland || !this.archs.supported.includes(this.arch)) return;
+    if ((this.wayland && !this.wayland_supported) || (!this.wayland && !this.archs.supported.includes(this.arch))) return;
 
     if (this.timeout) {
       Mainloop.source_remove(this.timeout);
@@ -1146,21 +1164,41 @@ class QRedshift extends Applet.TextIconApplet {
     this.set_icon();
   }
 
+  init_wayland_backend() {
+    if (!this.wayland) return;
+    try {
+      this.wayland_gamma = new QWaylandGammaMod.QWaylandGamma();
+      this.wayland_supported = this.wayland_gamma.supported;
+    } catch (e) {
+      qLOG("QRedshift", `Wayland DisplayConfig init failed: ${e}`);
+      this.wayland_supported = false;
+    }
+  }
+
   command_update(temp, bright, gamma) {
     if (this.wayland) {
-      qLOG("QRedshift", "Wayland not supported");
+      if (!this.wayland_supported || !this.wayland_gamma) {
+        qLOG("QRedshift", "Wayland not supported");
+        return;
+      }
+      this.wayland_gamma.apply(temp, bright, gamma);
       return;
     }
     if (!this.archs.supported.includes(this.arch)) {
       qLOG("QRedshift", `Architeture '${this.arch}' not supported`);
       return;
     }
-    Util.spawnCommandLine(`${this.bin_path} -t ${temp} -b ${bright} -g ${gamma}`);
+    let x11Bright = Math.max(0.1, bright);
+    Util.spawnCommandLine(`${this.bin_path} -t ${temp} -b ${x11Bright} -g ${gamma}`);
   }
 
   command_restore() {
     if (this.wayland) {
-      qLOG("QRedshift", "Wayland not supported");
+      if (!this.wayland_supported || !this.wayland_gamma) {
+        qLOG("QRedshift", "Wayland not supported");
+        return;
+      }
+      this.wayland_gamma.restore();
       return;
     }
     if (!this.archs.supported.includes(this.arch)) {
