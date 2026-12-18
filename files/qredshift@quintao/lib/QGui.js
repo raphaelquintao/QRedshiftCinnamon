@@ -489,7 +489,8 @@ class QPopupSlider extends QPopupItem {
 
     const TAU = Math.PI * 2;
 
-    let handleX = handleRadius + (width - 2 * handleRadius) * this._value / this.MAX;
+    let ratio = (this.MAX > this.MIN) ? (this._value - this.MIN) / (this.MAX - this.MIN) : 0;
+    let handleX = handleRadius + (width - 2 * handleRadius) * ratio;
 
 
     let pat = new Cairo.LinearGradient(0.0, 0.0, width * 1.2, 0);
@@ -604,7 +605,8 @@ class QPopupSlider extends QPopupItem {
     // let steps = this.MAX / this.STEP;
     // qLOG('=>>>>>>>>>>>>>> before', newvalue);
 
-    newvalue = Math.round((newvalue * this.MAX) / this.STEP) * this.STEP;
+    let raw = this.MIN + newvalue * (this.MAX - this.MIN);
+    newvalue = this.MIN + Math.round((raw - this.MIN) / this.STEP) * this.STEP;
     //
     // qLOG('=>>>>>>>>>>>>>> after', newvalue);
 
